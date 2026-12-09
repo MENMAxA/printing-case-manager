@@ -164,6 +164,7 @@ function buildFields(container, fields, prefix, values, readOnlyNumber = false) 
     input.required = Boolean(required);
     input.readOnly = readOnlyNumber && key === 'number';
     input.value = values[key] ?? '';
+    input.defaultValue = input.value;
     label.append(input);
     return label;
   }));
@@ -182,7 +183,16 @@ function draftChanged() {
 }
 
 function hasChanges() {
-  return changed || draftChanged();
+  return changed || draftChanged() || shipmentDraftChanged();
+}
+
+function shipmentDraftChanged() {
+  return $('shipment-dialog').open && Array.from($('shipment-fields').querySelectorAll('input, textarea'))
+    .some((field) => field.value !== field.defaultValue);
+}
+
+function confirmShipmentDiscard() {
+  return !shipmentDraftChanged() || window.confirm('入力中の出荷内容を破棄しますか？');
 }
 
 function updateSaveState() {
@@ -453,7 +463,12 @@ async function saveData() {
   }
 }
 
-for (const close of document.querySelectorAll('.close-dialog')) close.addEventListener('click', () => close.closest('dialog').close());
+for (const close of document.querySelectorAll('.close-dialog')) {
+  close.addEventListener('click', () => {
+    const dialog = close.closest('dialog');
+    if (dialog.id !== 'shipment-dialog' || confirmShipmentDiscard()) dialog.close();
+  });
+}
 $('search').addEventListener('input', renderList);
 $('new-order').addEventListener('click', () => openOrder(null));
 $('order-form').addEventListener('input', () => { updateSaveState(); updateSpecReference(); });
@@ -494,6 +509,11 @@ $('data-file').addEventListener('change', async ({ target }) => {
 });
 window.addEventListener('beforeunload', (event) => {
   if (hasChanges()) event.preventDefault();
+});
+$('shipment-dialog').addEventListener('input', updateSaveState);
+$('shipment-dialog').addEventListener('close', updateSaveState);
+$('shipment-dialog').addEventListener('cancel', (event) => {
+  if (!confirmShipmentDiscard()) event.preventDefault();
 });
 
 function resetImport() {
