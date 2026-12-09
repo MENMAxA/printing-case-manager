@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>案件管理 | 印刷業務</title>
+  <!-- styles -->
+</head>
+<body>
+  <div id="workspace">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">印</span><span>印刷業務 <strong>案件管理</strong></span></div>
+        <div class="file-actions">
+          <span id="save-state" class="save-state">データ未読込</span>
+          <button id="open-data" type="button">データを開く</button>
+          <button id="save-data" type="button">データを保存</button>
+          <input type="file" id="data-file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+    </header>
+    <main class="page">
+      <p id="notice" role="status" class="notice" hidden></p>
+      <section id="list-view" aria-labelledby="list-title">
+        <div class="page-heading">
+          <div><h1 id="list-title" tabindex="-1">案件一覧</h1><p>受注から作業指示、出荷までを受注番号で管理します。</p></div>
+          <div class="actions">
+            <button id="import-orders" type="button">受注台帳を取り込む</button>
+            <button id="new-order" type="button" class="primary">＋ 新規案件</button>
+          </div>
+        </div>
+        <section class="card">
+          <div class="list-toolbar">
+            <label class="search">案件検索 <input type="search" id="search" placeholder="受注番号・顧客名・商品名"></label>
+            <span id="case-count" class="count" aria-live="polite"></span>
+          </div>
+          <div class="table-scroll">
+            <table id="orders-table">
+              <thead><tr><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th></tr></thead>
+              <tbody id="order-rows"></tbody>
+            </table>
+          </div>
+          <p id="empty-list" class="empty"></p>
+        </section>
+      </section>
+      <section id="order-view" aria-labelledby="order-title" hidden>
+        <button type="button" class="text-button" id="back-to-list">← 案件一覧</button>
+        <div class="page-heading">
+          <div><p id="order-code" class="order-code"></p><h1 id="order-title" tabindex="-1"></h1><p id="order-subtitle"></p></div>
+          <button id="apply-order" type="submit" form="order-form" class="primary">案件に反映</button>
+        </div>
+        <form id="order-form">
+          <section class="card detail-card">
+            <h2>基本情報</h2>
+            <div id="order-fields" class="fields"></div>
+          </section>
+          <section class="card detail-card" id="instruction-card">
+            <div class="section-heading"><h2>作業指示書</h2><button id="show-print" type="button">印刷プレビュー</button></div>
+            <p id="spec-reference" class="reference"></p>
+            <div id="instruction-fields" class="fields"></div>
+          </section>
+        </form>
+        <section class="card detail-card" id="shipment-card">
+          <div class="section-heading"><h2>出荷履歴</h2><button type="button" id="add-shipment">＋ 出荷を登録</button></div>
+          <dl class="metrics" id="shipment-metrics"></dl>
+          <div class="table-scroll">
+            <table id="shipment-table">
+              <thead><tr><th>出荷番号</th><th>出荷日</th><th>分納回</th><th class="number">実出荷数</th><th>配送業者 / 追跡番号</th><th>納品明細</th></tr></thead>
+              <tbody id="shipment-rows"></tbody>
+            </table>
+          </div>
+          <p id="empty-shipments" class="empty">出荷履歴はまだありません。</p>
+        </section>
+      </section>
+    </main>
+  </div>
+  <dialog id="import-dialog">
+    <form id="import-form">
+      <div class="section-heading"><h2>受注台帳の取り込み</h2><button type="button" class="close-dialog">閉じる</button></div>
+      <label>受注台帳の Excel ファイル<input type="file" id="xlsx-file" accept=".xlsx"></label>
+      <label>Excelの表を貼り付ける場合は、見出しを含む範囲をコピー<textarea id="order-paste" rows="4" placeholder="受注番号、受付番号などの見出し行から貼り付け"></textarea></label>
+      <div class="actions"><button id="scan-import" type="submit" class="primary">内容を確認</button><button type="button" id="apply-import" disabled>確認済みの行を追加</button></div>
+      <div id="import-report" class="import-report" role="status"></div>
+    </form>
+  </dialog>
+  <dialog id="shipment-dialog">
+    <form id="shipment-form">
+      <div class="section-heading"><h2>出荷を登録</h2><button type="button" class="close-dialog">閉じる</button></div>
+      <p id="shipment-context" class="reference"></p>
+      <div id="shipment-fields" class="fields"></div>
+      <p id="shipment-error" class="notice error" role="alert" hidden></p>
+      <button type="submit" class="primary">出荷履歴に追加</button>
+    </form>
+  </dialog>
+  <dialog id="delivery-dialog">
+    <div class="section-heading"><h2>納品明細への転記</h2><button type="button" class="close-dialog">閉じる</button></div>
+    <p class="reference">出荷実績を表示しています。納品日・納品数と次回予定は、提出前に実績を確認してください。</p>
+    <dl id="delivery-values" class="delivery-values"></dl>
+  </dialog>
+  <dialog id="print-dialog">
+    <div class="section-heading print-actions"><h2>印刷プレビュー</h2><div class="actions"><button id="print-order" type="button" class="primary">A4で印刷</button><button type="button" class="close-dialog">閉じる</button></div></div>
+    <article id="print-sheet"></article>
+  </dialog>
+  <!-- scripts -->
+</body>
+</html>
