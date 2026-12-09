@@ -26,6 +26,7 @@ const quantity = (number) => formatQuantity.format(number);
 const orders = new Map();
 let orderKey = null;
 let formOpen = false;
+let editingShipment = null;
 let baseline = '';
 let changed = false;
 let dataName = '';
@@ -383,7 +384,10 @@ function renderShipments(order) {
     prior += shipment.quantity;
     const row = tag('tr');
     const action = tag('td');
-    action.append(button('転記内容を見る', () => showDelivery(order, shipment, shippedBefore), 'text-button'));
+    const actions = tag('div', '', 'actions');
+    actions.append(button('転記内容を見る', () => showDelivery(order, shipment, shippedBefore), 'text-button'),
+      button('訂正', () => openShipmentForm(shipment), 'text-button'));
+    action.append(actions);
     row.append(tag('td', shipment.number), tag('td', shipment.date), tag('td', String(shipment.installment)),
       tag('td', quantity(shipment.quantity), 'number'), tag('td', [shipment.carrier, shipment.tracking].filter(Boolean).join(' / ')), action);
     return row;
@@ -639,36 +643,45 @@ $('apply-import').addEventListener('click', () => {
   notice(newOrders.length + ' 件の案件を追加しました。');
 });
 
-$('add-shipment').addEventListener('click', () => {
+function openShipmentForm(shipment = null) {
   if (draftChanged() && !commitOrder()) return;
   const order = orders.get(orderKey);
   const next = order.shipments.reduce((last, shipment) => Math.max(last, shipment.installment), 0) + 1;
-  buildFields($('shipment-fields'), SHIPMENT_FIELDS, 'shipment-', { date: today(), installment: next, destination: order.destination });
-  $('shipment-context').textContent = order.number + '　' + order.customer + '　' + order.product + '\n未出荷 ' + quantity(order.quantity - totalShipped(order)) + ' 部';
+  editingShipment = shipment;
+  const available = order.quantity - totalShipped(order) + (shipment?.quantity ?? 0);
+  const defaults = { date: today(), installment: next, destination: order.destination };
+  buildFields($('shipment-fields'), SHIPMENT_FIELDS, 'shipment-', shipment ?? defaults);
+  $('shipment-dialog-title').textContent = shipment ? '出荷内容を訂正' : '出荷を登録';
+  $('save-shipment').textContent = shipment ? '訂正を保存' : '出荷履歴に追加';
+  $('shipment-context').textContent = order.number + '　' + order.customer + '　' + order.product + '\n入力可能な実出荷数 ' + quantity(available) + ' 部';
   notice('', false, 'shipment-error');
   $('shipment-dialog').showModal();
-});
+}
+
+$('add-shipment').addEventListener('click', () => openShipmentForm());
 $('shipment-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const order = orders.get(orderKey);
   const { values, errors } = validate(SHIPMENT_FIELDS, fieldValues(SHIPMENT_FIELDS, 'shipment-'));
-  if ([...orders.values()].some((item) => item.shipments.some((shipment) => shipment.number === values.number))) {
+  if ([...orders.values()].some((item) => item.shipments.some((shipment) => shipment !== editingShipment && shipment.number === values.number))) {
     errors.push({ key: 'number', message: '出荷番号 ' + values.number + ' は既に登録されています。' });
   }
-  if (values.quantity > order.quantity - totalShipped(order)) {
-    errors.push({ key: 'quantity', message: '実出荷数が未出荷部数を超えています。' });
+  if (values.quantity > order.quantity - totalShipped(order) + (editingShipment?.quantity ?? 0)) {
+    errors.push({ key: 'quantity', message: '実出荷数が入力可能な部数を超えています。' });
   }
   if (errors.length) {
     notice(errors.map((error) => error.message).join('\n'), true, 'shipment-error');
     $('shipment-' + errors[0].key).focus();
     return;
   }
-  order.shipments.push(values);
+  const shipmentIndex = order.shipments.indexOf(editingShipment);
+  if (shipmentIndex === -1) order.shipments.push(values);
+  else order.shipments[shipmentIndex] = values;
   changed = true;
   $('shipment-dialog').close();
   renderShipments(order);
   updateSaveState();
-  notice('出荷履歴に追加しました。');
+  notice(shipmentIndex === -1 ? '出荷履歴に追加しました。' : '出荷内容を訂正しました。');
 });
 
 renderList();
