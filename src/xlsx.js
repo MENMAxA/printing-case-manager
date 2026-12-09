@@ -86,7 +86,8 @@ function xlsxCell(cell, strings, formats, styleIds, date1904) {
   }
   if (type === 'inlineStr') return xlsxText(cell);
   if (type === 'e' || !raw && xmlFirst(cell, 'f')) return { error: true };
-  if (type === 'd') return raw.replace(/T00:00:00(?:\.\d+)?Z?$/, '');
+  if (type === 'b') return raw === '1' ? 'TRUE' : raw === '0' ? 'FALSE' : { error: true };
+  if (type === 'd') return raw.replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/, '');
   if (type && type !== 'n') return raw;
   if (raw === '') return '';
   const value = Number(raw);

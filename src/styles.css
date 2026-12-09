@@ -66,8 +66,16 @@ textarea { resize: vertical; }
 dialog { width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); border: 1px solid var(--line); border-radius: 12px; padding: clamp(1rem, 4vw, 1.7rem); color: var(--ink); box-shadow: 0 12px 50px #10292338; }
 dialog::backdrop { background: #122e3377; }
 dialog form > label, dialog form > .actions { margin-top: 1rem; }
+#paste-orders { margin-top: .75rem; }
+#paste-orders summary { cursor: pointer; color: var(--accent-dark); font-weight: 650; }
+#paste-orders label { margin-top: .5rem; }
 .import-report { margin-top: 1rem; overflow-wrap: anywhere; }
-.import-report ul { max-height: 15rem; overflow: auto; padding-left: 1.35rem; }
+.import-report ul { max-height: 15rem; overflow: auto; padding-left: 1.35rem; color: #7c3016; }
+#import-report.error { color: #7c3016; }
+#import-preview h3 { margin: 1rem 0 .5rem; font-size: 1rem; }
+#import-preview .table-scroll { max-height: 19rem; border: 1px solid var(--line); border-radius: 7px; }
+#import-preview th { position: sticky; top: 0; }
+#import-preview th, #import-preview td { padding: .5rem .65rem; }
 .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: .65rem; margin-block: 1rem; }
 .metrics > div { background: #eff5f3; border-radius: 8px; padding: .65rem; }
 .metrics dd { margin: .15rem 0 0; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

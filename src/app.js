@@ -18,6 +18,7 @@ const SHIPMENT_FIELDS = [
 ];
 const DATA_VERSION = 1;
 const MAX_FILE = 32 * 1024 * 1024;
+const IMPORT_PREVIEW_LIMIT = 20;
 const $ = (id) => document.getElementById(id);
 const formatQuantity = new Intl.NumberFormat('ja-JP');
 const quantity = (number) => formatQuantity.format(number);
@@ -333,7 +334,8 @@ function assessImport(rows) {
       issues.push(number + ' 行目：受注番号 ' + values.number + ' が重複しています。');
     } else {
       seen.add(values.number);
-      ready.push({ ...values, instruction: requireValues(INSTRUCTION_FIELDS, { issued: today() }), shipments: [] });
+      const record = { ...values, instruction: requireValues(INSTRUCTION_FIELDS, { issued: today() }), shipments: [] };
+      ready.push({ rowNumber: number, record });
     }
   }
   return { ready, issues, duplicateCount, invalidCount };
@@ -498,11 +500,48 @@ function resetImport() {
   importRevision++;
   importRows = [];
   $('apply-import').disabled = true;
-  $('import-report').replaceChildren();
+  $('import-apply-actions').hidden = true;
+  $('import-report').textContent = '';
+  $('import-report').classList.remove('error');
+  $('import-guidance').hidden = true;
+  $('import-preview').hidden = true;
+  $('import-preview-rows').replaceChildren();
+  $('import-issues').hidden = true;
+  $('import-issues').replaceChildren();
+}
+
+function showImportResult({ ready, issues, duplicateCount, invalidCount }) {
+  importRows = ready;
+  $('apply-import').disabled = ready.length === 0;
+  $('import-apply-actions').hidden = ready.length === 0;
+  $('import-report').textContent = '取り込み可能 ' + ready.length + ' 件　重複 ' + duplicateCount + ' 件　不備 ' + invalidCount + ' 件';
+  if (!ready.length && !issues.length) {
+    $('import-guidance').textContent = '見出しは確認できました。案件データはまだありません。Excelの2行目から入力し、保存してから選び直してください。';
+    $('import-guidance').hidden = false;
+  }
+  if (ready.length) {
+    const shown = ready.slice(0, IMPORT_PREVIEW_LIMIT);
+    $('import-preview-title').textContent = shown.length === ready.length
+      ? '追加する案件' : '追加する案件（先頭 ' + shown.length + ' 件を表示）';
+    $('import-preview-rows').replaceChildren(...shown.map(({ rowNumber, record }) => {
+      const row = tag('tr');
+      row.append(tag('td', String(rowNumber)), tag('td', record.number), tag('td', record.customer),
+        tag('td', record.product), tag('td', record.due), tag('td', quantity(record.quantity), 'number'));
+      return row;
+    }));
+    $('import-preview').hidden = false;
+  }
+  if (issues.length) {
+    const fragment = document.createDocumentFragment();
+    for (const issue of issues) fragment.append(tag('li', issue));
+    $('import-issues').append(fragment);
+    $('import-issues').hidden = false;
+  }
 }
 
 $('import-orders').addEventListener('click', () => {
   $('import-form').reset();
+  $('paste-orders').open = false;
   resetImport();
   $('import-dialog').showModal();
 });
@@ -521,25 +560,21 @@ $('import-form').addEventListener('submit', async (event) => {
   try {
     if (file && paste.trim()) throw new Error('Excel ファイルまたは貼り付けの片方を指定してください。');
     if (!file && !paste.trim()) throw new Error('Excel ファイルを選ぶか、見出し付きの表を貼り付けてください。');
-    const { ready, issues, duplicateCount, invalidCount } = assessImport(file ? await readOrderWorkbook(file) : splitPastedRows(paste));
+    const result = assessImport(file ? await readOrderWorkbook(file) : splitPastedRows(paste));
     if (revision !== importRevision || !$('import-dialog').open) return;
-    importRows = ready;
-    $('apply-import').disabled = !ready.length;
-    report.append(tag('p', '取り込み可能 ' + ready.length + ' 件　重複 ' + duplicateCount + ' 件　不備 ' + invalidCount + ' 件'));
-    if (issues.length) {
-      const list = tag('ul');
-      for (const issue of issues) list.append(tag('li', issue));
-      report.append(list);
-    }
+    showImportResult(result);
   } catch (error) {
-    if (revision === importRevision && $('import-dialog').open) report.append(tag('p', error.message, 'notice error'));
+    if (revision === importRevision && $('import-dialog').open) {
+      report.textContent = error.message;
+      report.classList.add('error');
+    }
   } finally {
     scan.disabled = $('xlsx-file').disabled = $('order-paste').disabled = false;
   }
 });
 $('apply-import').addEventListener('click', () => {
   if (!importRows.length) return;
-  const newOrders = importRows.filter((record) => !orders.has(record.number));
+  const newOrders = importRows.map(({ record }) => record).filter((record) => !orders.has(record.number));
   for (const record of newOrders) orders.set(record.number, record);
   changed ||= Boolean(newOrders.length);
   $('import-dialog').close();

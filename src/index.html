@@ -78,10 +78,28 @@
   <dialog id="import-dialog">
     <form id="import-form">
       <div class="section-heading"><h2>受注台帳の取り込み</h2><button type="button" class="close-dialog">閉じる</button></div>
-      <label>受注台帳の Excel ファイル<input type="file" id="xlsx-file" accept=".xlsx"></label>
-      <label>Excelの表を貼り付ける場合は、見出しを含む範囲をコピー<textarea id="order-paste" rows="4" placeholder="受注番号、受付番号などの見出し行から貼り付け"></textarea></label>
-      <div class="actions"><button id="scan-import" type="submit" class="primary">内容を確認</button><button type="button" id="apply-import" disabled>確認済みの行を追加</button></div>
-      <div id="import-report" class="import-report" role="status"></div>
+      <label>受注台帳の Excel ファイル<input type="file" id="xlsx-file" accept=".xlsx" aria-describedby="xlsx-help"></label>
+      <p id="xlsx-help" class="reference">「受注台帳」シートの1行目は見出しです。案件は2行目から入力してください。</p>
+      <details id="paste-orders">
+        <summary>Excelの表を貼り付ける</summary>
+        <label>見出しを含む範囲をコピーして貼り付け<textarea id="order-paste" rows="4" placeholder="受注番号、受付番号などの見出し行から貼り付け"></textarea></label>
+      </details>
+      <div class="actions"><button id="scan-import" type="submit">内容を確認</button></div>
+      <div class="import-report">
+        <p id="import-report" role="status"></p>
+        <p id="import-guidance" class="reference" hidden></p>
+        <section id="import-preview" hidden>
+          <h3 id="import-preview-title">追加する案件</h3>
+          <div class="table-scroll">
+            <table aria-labelledby="import-preview-title">
+              <thead><tr><th>行</th><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th></tr></thead>
+              <tbody id="import-preview-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <ul id="import-issues" hidden></ul>
+      </div>
+      <div class="actions" id="import-apply-actions" hidden><button type="button" id="apply-import" class="primary" disabled>確認済みの行を追加</button></div>
     </form>
   </dialog>
   <dialog id="shipment-dialog">
