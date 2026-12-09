@@ -29,6 +29,7 @@ let baseline = '';
 let changed = false;
 let dataName = '';
 let fileActionPending = false;
+let unconfirmedDownload = null;
 let importRows = [];
 let importRevision = 0;
 
@@ -189,6 +190,7 @@ function updateSaveState() {
   const dirty = hasChanges();
   $('save-state').dataset.dirty = String(dirty);
   $('save-state').textContent = dirty ? '未保存の変更あり' : dataName || 'データ未読込';
+  $('confirm-download').hidden = !unconfirmedDownload;
 }
 
 function renderList() {
@@ -405,11 +407,16 @@ function setFileActionPending(pending) {
   fileActionPending = pending;
   $('open-data').disabled = pending;
   $('save-data').disabled = pending;
+  $('confirm-download').disabled = pending;
+}
+
+function serializeData() {
+  return JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
 }
 
 async function saveData() {
   if (fileActionPending || (draftChanged() && !commitOrder())) return;
-  const content = JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
+  const content = serializeData();
   const name = dataName || '案件データ-' + today() + '.json';
   const file = new Blob([content], { type: 'application/json' });
   if (file.size > MAX_FILE) {
@@ -440,12 +447,15 @@ async function saveData() {
       link.download = name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      dataName = name;
+      unconfirmedDownload = { content, name };
+      updateSaveState();
+      notice('ダウンロードを開始しました。保存先にJSONファイルがあることを確認したら「ダウンロードを確認済み」を押してください。');
+      return;
     }
-    const currentContent = JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
-    changed = currentContent !== content;
+    unconfirmedDownload = null;
+    changed = serializeData() !== content;
     updateSaveState();
-    notice(saved ? 'データを保存しました。' : 'データを書き出しました。ブラウザのダウンロード先を確認してください。');
+    notice('データを保存しました。');
   } catch (error) {
     notice('保存できませんでした。' + error.message, true);
   } finally {
@@ -469,6 +479,14 @@ $('show-print').addEventListener('click', () => {
 });
 $('print-order').addEventListener('click', () => window.print());
 $('save-data').addEventListener('click', saveData);
+$('confirm-download').addEventListener('click', () => {
+  if (!unconfirmedDownload) return;
+  dataName = unconfirmedDownload.name;
+  changed = serializeData() !== unconfirmedDownload.content;
+  unconfirmedDownload = null;
+  updateSaveState();
+  notice(hasChanges() ? 'ダウンロード確認後も未保存の変更があります。' : 'ダウンロードを確認しました。');
+});
 $('open-data').addEventListener('click', () => $('data-file').click());
 $('data-file').addEventListener('change', async ({ target }) => {
   const file = target.files[0];
@@ -479,6 +497,7 @@ $('data-file').addEventListener('change', async ({ target }) => {
     if (file.size > MAX_FILE) throw new Error('案件データは 32 MB まで開けます。');
     const restored = parseData(await file.text());
     if (hasChanges() && !window.confirm('未保存の変更があります。保存する場合は「キャンセル」を選び、「データを保存」してください。変更を破棄して開きますか？')) return;
+    unconfirmedDownload = null;
     orders.clear();
     for (const [number, order] of restored) orders.set(number, order);
     changed = false;
