@@ -19,16 +19,19 @@ const SHIPMENT_FIELDS = [
 const DATA_VERSION = 1;
 const MAX_FILE = 32 * 1024 * 1024;
 const IMPORT_PREVIEW_LIMIT = 20;
+const SHIPMENT_STATUS_LABELS = { unshipped: '未出荷', partial: '分納中', shipped: '出荷済み' };
 const $ = (id) => document.getElementById(id);
 const formatQuantity = new Intl.NumberFormat('ja-JP');
 const quantity = (number) => formatQuantity.format(number);
 const orders = new Map();
 let orderKey = null;
 let formOpen = false;
+let editingShipment = null;
 let baseline = '';
 let changed = false;
 let dataName = '';
 let fileActionPending = false;
+let unconfirmedDownload = null;
 let importRows = [];
 let importRevision = 0;
 
@@ -164,6 +167,7 @@ function buildFields(container, fields, prefix, values, readOnlyNumber = false) 
     input.required = Boolean(required);
     input.readOnly = readOnlyNumber && key === 'number';
     input.value = values[key] ?? '';
+    input.defaultValue = input.value;
     label.append(input);
     return label;
   }));
@@ -182,31 +186,55 @@ function draftChanged() {
 }
 
 function hasChanges() {
-  return changed || draftChanged();
+  return changed || draftChanged() || shipmentDraftChanged();
+}
+
+function shipmentDraftChanged() {
+  return $('shipment-dialog').open && Array.from($('shipment-fields').querySelectorAll('input, textarea'))
+    .some((field) => field.value !== field.defaultValue);
+}
+
+function confirmShipmentDiscard() {
+  return !shipmentDraftChanged() || window.confirm('入力中の出荷内容を破棄しますか？');
 }
 
 function updateSaveState() {
   const dirty = hasChanges();
   $('save-state').dataset.dirty = String(dirty);
   $('save-state').textContent = dirty ? '未保存の変更あり' : dataName || 'データ未読込';
+  $('confirm-download').hidden = !unconfirmedDownload;
 }
 
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
-  const results = [...orders.values()].filter((order) => [order.number, order.customer, order.product]
-    .some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query)));
+  const selectedStatus = $('shipment-filter').value;
+  const results = [];
+  for (const order of orders.values()) {
+    const shipped = totalShipped(order);
+    const status = shipped === 0 ? 'unshipped' : shipped >= order.quantity ? 'shipped' : 'partial';
+    if (selectedStatus && status !== selectedStatus) continue;
+    const searchable = [order.number, order.customer, order.product];
+    if (!searchable.some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query))) continue;
+    results.push({ order, status });
+  }
   $('case-count').textContent = results.length + ' / ' + orders.size + ' 件';
-  const rows = results.map((order) => {
+  const rows = results.map(({ order, status }) => {
     const row = tag('tr');
     const number = tag('td');
     number.append(button(order.number, () => openOrder(order), 'text-button'));
-    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due), tag('td', quantity(order.quantity), 'number'));
+    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due),
+      tag('td', quantity(order.quantity), 'number'), tag('td', SHIPMENT_STATUS_LABELS[status]));
     return row;
   });
   $('order-rows').replaceChildren(...rows);
   $('orders-table').hidden = !rows.length;
   $('empty-list').hidden = Boolean(rows.length);
-  $('empty-list').textContent = query ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+  $('empty-list').textContent = query || selectedStatus ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+}
+
+function resetCaseFilters() {
+  $('search').value = '';
+  $('shipment-filter').value = '';
 }
 
 function goToList() {
@@ -356,7 +384,10 @@ function renderShipments(order) {
     prior += shipment.quantity;
     const row = tag('tr');
     const action = tag('td');
-    action.append(button('転記内容を見る', () => showDelivery(order, shipment, shippedBefore), 'text-button'));
+    const actions = tag('div', '', 'actions');
+    actions.append(button('転記内容を見る', () => showDelivery(order, shipment, shippedBefore), 'text-button'),
+      button('訂正', () => openShipmentForm(shipment), 'text-button'));
+    action.append(actions);
     row.append(tag('td', shipment.number), tag('td', shipment.date), tag('td', String(shipment.installment)),
       tag('td', quantity(shipment.quantity), 'number'), tag('td', [shipment.carrier, shipment.tracking].filter(Boolean).join(' / ')), action);
     return row;
@@ -405,11 +436,16 @@ function setFileActionPending(pending) {
   fileActionPending = pending;
   $('open-data').disabled = pending;
   $('save-data').disabled = pending;
+  $('confirm-download').disabled = pending;
+}
+
+function serializeData() {
+  return JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
 }
 
 async function saveData() {
   if (fileActionPending || (draftChanged() && !commitOrder())) return;
-  const content = JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
+  const content = serializeData();
   const name = dataName || '案件データ-' + today() + '.json';
   const file = new Blob([content], { type: 'application/json' });
   if (file.size > MAX_FILE) {
@@ -440,12 +476,15 @@ async function saveData() {
       link.download = name;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      dataName = name;
+      unconfirmedDownload = { content, name };
+      updateSaveState();
+      notice('ダウンロードを開始しました。保存先にJSONファイルがあることを確認したら「ダウンロードを確認済み」を押してください。');
+      return;
     }
-    const currentContent = JSON.stringify({ version: DATA_VERSION, orders: [...orders.values()] }, null, 2) + '\n';
-    changed = currentContent !== content;
+    unconfirmedDownload = null;
+    changed = serializeData() !== content;
     updateSaveState();
-    notice(saved ? 'データを保存しました。' : 'データを書き出しました。ブラウザのダウンロード先を確認してください。');
+    notice('データを保存しました。');
   } catch (error) {
     notice('保存できませんでした。' + error.message, true);
   } finally {
@@ -453,8 +492,14 @@ async function saveData() {
   }
 }
 
-for (const close of document.querySelectorAll('.close-dialog')) close.addEventListener('click', () => close.closest('dialog').close());
+for (const close of document.querySelectorAll('.close-dialog')) {
+  close.addEventListener('click', () => {
+    const dialog = close.closest('dialog');
+    if (dialog.id !== 'shipment-dialog' || confirmShipmentDiscard()) dialog.close();
+  });
+}
 $('search').addEventListener('input', renderList);
+$('shipment-filter').addEventListener('change', renderList);
 $('new-order').addEventListener('click', () => openOrder(null));
 $('order-form').addEventListener('input', () => { updateSaveState(); updateSpecReference(); });
 $('order-form').addEventListener('submit', (event) => { event.preventDefault(); commitOrder(); });
@@ -469,6 +514,14 @@ $('show-print').addEventListener('click', () => {
 });
 $('print-order').addEventListener('click', () => window.print());
 $('save-data').addEventListener('click', saveData);
+$('confirm-download').addEventListener('click', () => {
+  if (!unconfirmedDownload) return;
+  dataName = unconfirmedDownload.name;
+  changed = serializeData() !== unconfirmedDownload.content;
+  unconfirmedDownload = null;
+  updateSaveState();
+  notice(hasChanges() ? 'ダウンロード確認後も未保存の変更があります。' : 'ダウンロードを確認しました。');
+});
 $('open-data').addEventListener('click', () => $('data-file').click());
 $('data-file').addEventListener('change', async ({ target }) => {
   const file = target.files[0];
@@ -479,11 +532,12 @@ $('data-file').addEventListener('change', async ({ target }) => {
     if (file.size > MAX_FILE) throw new Error('案件データは 32 MB まで開けます。');
     const restored = parseData(await file.text());
     if (hasChanges() && !window.confirm('未保存の変更があります。保存する場合は「キャンセル」を選び、「データを保存」してください。変更を破棄して開きますか？')) return;
+    unconfirmedDownload = null;
     orders.clear();
     for (const [number, order] of restored) orders.set(number, order);
     changed = false;
     dataName = file.name;
-    $('search').value = '';
+    resetCaseFilters();
     goToList();
     notice(orders.size + ' 件の案件データを開きました。');
   } catch (error) {
@@ -494,6 +548,11 @@ $('data-file').addEventListener('change', async ({ target }) => {
 });
 window.addEventListener('beforeunload', (event) => {
   if (hasChanges()) event.preventDefault();
+});
+$('shipment-dialog').addEventListener('input', updateSaveState);
+$('shipment-dialog').addEventListener('close', updateSaveState);
+$('shipment-dialog').addEventListener('cancel', (event) => {
+  if (!confirmShipmentDiscard()) event.preventDefault();
 });
 
 function resetImport() {
@@ -578,42 +637,51 @@ $('apply-import').addEventListener('click', () => {
   for (const record of newOrders) orders.set(record.number, record);
   changed ||= Boolean(newOrders.length);
   $('import-dialog').close();
-  $('search').value = '';
+  resetCaseFilters();
   renderList();
   updateSaveState();
   notice(newOrders.length + ' 件の案件を追加しました。');
 });
 
-$('add-shipment').addEventListener('click', () => {
+function openShipmentForm(shipment = null) {
   if (draftChanged() && !commitOrder()) return;
   const order = orders.get(orderKey);
   const next = order.shipments.reduce((last, shipment) => Math.max(last, shipment.installment), 0) + 1;
-  buildFields($('shipment-fields'), SHIPMENT_FIELDS, 'shipment-', { date: today(), installment: next, destination: order.destination });
-  $('shipment-context').textContent = order.number + '　' + order.customer + '　' + order.product + '\n未出荷 ' + quantity(order.quantity - totalShipped(order)) + ' 部';
+  editingShipment = shipment;
+  const available = order.quantity - totalShipped(order) + (shipment?.quantity ?? 0);
+  const defaults = { date: today(), installment: next, destination: order.destination };
+  buildFields($('shipment-fields'), SHIPMENT_FIELDS, 'shipment-', shipment ?? defaults);
+  $('shipment-dialog-title').textContent = shipment ? '出荷内容を訂正' : '出荷を登録';
+  $('save-shipment').textContent = shipment ? '訂正を保存' : '出荷履歴に追加';
+  $('shipment-context').textContent = order.number + '　' + order.customer + '　' + order.product + '\n入力可能な実出荷数 ' + quantity(available) + ' 部';
   notice('', false, 'shipment-error');
   $('shipment-dialog').showModal();
-});
+}
+
+$('add-shipment').addEventListener('click', () => openShipmentForm());
 $('shipment-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const order = orders.get(orderKey);
   const { values, errors } = validate(SHIPMENT_FIELDS, fieldValues(SHIPMENT_FIELDS, 'shipment-'));
-  if ([...orders.values()].some((item) => item.shipments.some((shipment) => shipment.number === values.number))) {
+  if ([...orders.values()].some((item) => item.shipments.some((shipment) => shipment !== editingShipment && shipment.number === values.number))) {
     errors.push({ key: 'number', message: '出荷番号 ' + values.number + ' は既に登録されています。' });
   }
-  if (values.quantity > order.quantity - totalShipped(order)) {
-    errors.push({ key: 'quantity', message: '実出荷数が未出荷部数を超えています。' });
+  if (values.quantity > order.quantity - totalShipped(order) + (editingShipment?.quantity ?? 0)) {
+    errors.push({ key: 'quantity', message: '実出荷数が入力可能な部数を超えています。' });
   }
   if (errors.length) {
     notice(errors.map((error) => error.message).join('\n'), true, 'shipment-error');
     $('shipment-' + errors[0].key).focus();
     return;
   }
-  order.shipments.push(values);
+  const shipmentIndex = order.shipments.indexOf(editingShipment);
+  if (shipmentIndex === -1) order.shipments.push(values);
+  else order.shipments[shipmentIndex] = values;
   changed = true;
   $('shipment-dialog').close();
   renderShipments(order);
   updateSaveState();
-  notice('出荷履歴に追加しました。');
+  notice(shipmentIndex === -1 ? '出荷履歴に追加しました。' : '出荷内容を訂正しました。');
 });
 
 renderList();
