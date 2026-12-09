@@ -32,12 +32,22 @@
         </div>
         <section class="card">
           <div class="list-toolbar">
-            <label class="search">案件検索 <input type="search" id="search" placeholder="受注番号・顧客名・商品名"></label>
+            <div class="list-filters">
+              <label class="search">案件検索 <input type="search" id="search" placeholder="受注番号・顧客名・商品名"></label>
+              <label class="search">出荷状況
+                <select id="shipment-filter">
+                  <option value="">すべて</option>
+                  <option value="unshipped">未出荷</option>
+                  <option value="partial">分納中</option>
+                  <option value="shipped">出荷済み</option>
+                </select>
+              </label>
+            </div>
             <span id="case-count" class="count" aria-live="polite"></span>
           </div>
           <div class="table-scroll">
             <table id="orders-table">
-              <thead><tr><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th></tr></thead>
+              <thead><tr><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th><th>出荷状況</th></tr></thead>
               <tbody id="order-rows"></tbody>
             </table>
           </div>
