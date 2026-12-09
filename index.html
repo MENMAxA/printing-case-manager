@@ -20,7 +20,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
 [hidden] { display: none !important; }
-button, input, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { color: var(--ink); background: white; border: 1px solid #c8d6d3; border-radius: 8px; padding: .58rem .9rem; font-weight: 650; cursor: pointer; }
 button:hover { background: #eaf3ef; }
 button:disabled { opacity: .5; cursor: default; }
@@ -51,8 +51,10 @@ h2 { font-size: 1.2rem; }
 .detail-card { margin-bottom: 1rem; }
 .count, .reference { color: var(--muted); font-size: .92rem; }
 .reference { margin-top: .65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.list-filters { display: flex; gap: .75rem 1.25rem; flex-wrap: wrap; }
 .search { display: flex; align-items: center; flex-wrap: wrap; }
 .search input { width: min(18rem, 68vw); }
+.search select { width: auto; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: .72rem 1rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -66,7 +68,7 @@ td { overflow-wrap: anywhere; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; margin-top: 1rem; }
 .fields .wide { grid-column: 1 / -1; }
 label { display: grid; gap: .4rem; font-size: .9rem; font-weight: 650; }
-input, textarea { width: 100%; min-width: 0; border: 1px solid #c1d0cd; border-radius: 7px; padding: .6rem .65rem; background: #fcfdfd; color: var(--ink); }
+input, select, textarea { width: 100%; min-width: 0; border: 1px solid #c1d0cd; border-radius: 7px; padding: .6rem .65rem; background: #fcfdfd; color: var(--ink); }
 input[readonly] { background: #eef3f1; color: var(--muted); }
 textarea { resize: vertical; }
 .notice { margin: 0 0 1rem; padding: .75rem 1rem; border-radius: 8px; background: #e0f1e8; color: #184b3a; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -140,12 +142,22 @@ dialog form > label, dialog form > .actions { margin-top: 1rem; }
         </div>
         <section class="card">
           <div class="list-toolbar">
-            <label class="search">案件検索 <input type="search" id="search" placeholder="受注番号・顧客名・商品名"></label>
+            <div class="list-filters">
+              <label class="search">案件検索 <input type="search" id="search" placeholder="受注番号・顧客名・商品名"></label>
+              <label class="search">出荷状況
+                <select id="shipment-filter">
+                  <option value="">すべて</option>
+                  <option value="unshipped">未出荷</option>
+                  <option value="partial">分納中</option>
+                  <option value="shipped">出荷済み</option>
+                </select>
+              </label>
+            </div>
             <span id="case-count" class="count" aria-live="polite"></span>
           </div>
           <div class="table-scroll">
             <table id="orders-table">
-              <thead><tr><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th></tr></thead>
+              <thead><tr><th>受注番号</th><th>顧客名</th><th>商品名</th><th>確定納期</th><th class="number">受注部数</th><th>出荷状況</th></tr></thead>
               <tbody id="order-rows"></tbody>
             </table>
           </div>
@@ -401,6 +413,7 @@ const SHIPMENT_FIELDS = [
 const DATA_VERSION = 1;
 const MAX_FILE = 32 * 1024 * 1024;
 const IMPORT_PREVIEW_LIMIT = 20;
+const SHIPMENT_STATUS_LABELS = { unshipped: '未出荷', partial: '分納中', shipped: '出荷済み' };
 const $ = (id) => document.getElementById(id);
 const formatQuantity = new Intl.NumberFormat('ja-JP');
 const quantity = (number) => formatQuantity.format(number);
@@ -587,20 +600,34 @@ function updateSaveState() {
 
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
-  const results = [...orders.values()].filter((order) => [order.number, order.customer, order.product]
-    .some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query)));
+  const selectedStatus = $('shipment-filter').value;
+  const results = [];
+  for (const order of orders.values()) {
+    const shipped = totalShipped(order);
+    const status = shipped === 0 ? 'unshipped' : shipped >= order.quantity ? 'shipped' : 'partial';
+    if (selectedStatus && status !== selectedStatus) continue;
+    const searchable = [order.number, order.customer, order.product];
+    if (!searchable.some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query))) continue;
+    results.push({ order, status });
+  }
   $('case-count').textContent = results.length + ' / ' + orders.size + ' 件';
-  const rows = results.map((order) => {
+  const rows = results.map(({ order, status }) => {
     const row = tag('tr');
     const number = tag('td');
     number.append(button(order.number, () => openOrder(order), 'text-button'));
-    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due), tag('td', quantity(order.quantity), 'number'));
+    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due),
+      tag('td', quantity(order.quantity), 'number'), tag('td', SHIPMENT_STATUS_LABELS[status]));
     return row;
   });
   $('order-rows').replaceChildren(...rows);
   $('orders-table').hidden = !rows.length;
   $('empty-list').hidden = Boolean(rows.length);
-  $('empty-list').textContent = query ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+  $('empty-list').textContent = query || selectedStatus ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+}
+
+function resetCaseFilters() {
+  $('search').value = '';
+  $('shipment-filter').value = '';
 }
 
 function goToList() {
@@ -862,6 +889,7 @@ for (const close of document.querySelectorAll('.close-dialog')) {
   });
 }
 $('search').addEventListener('input', renderList);
+$('shipment-filter').addEventListener('change', renderList);
 $('new-order').addEventListener('click', () => openOrder(null));
 $('order-form').addEventListener('input', () => { updateSaveState(); updateSpecReference(); });
 $('order-form').addEventListener('submit', (event) => { event.preventDefault(); commitOrder(); });
@@ -899,7 +927,7 @@ $('data-file').addEventListener('change', async ({ target }) => {
     for (const [number, order] of restored) orders.set(number, order);
     changed = false;
     dataName = file.name;
-    $('search').value = '';
+    resetCaseFilters();
     goToList();
     notice(orders.size + ' 件の案件データを開きました。');
   } catch (error) {
@@ -999,7 +1027,7 @@ $('apply-import').addEventListener('click', () => {
   for (const record of newOrders) orders.set(record.number, record);
   changed ||= Boolean(newOrders.length);
   $('import-dialog').close();
-  $('search').value = '';
+  resetCaseFilters();
   renderList();
   updateSaveState();
   notice(newOrders.length + ' 件の案件を追加しました。');

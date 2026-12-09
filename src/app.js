@@ -19,6 +19,7 @@ const SHIPMENT_FIELDS = [
 const DATA_VERSION = 1;
 const MAX_FILE = 32 * 1024 * 1024;
 const IMPORT_PREVIEW_LIMIT = 20;
+const SHIPMENT_STATUS_LABELS = { unshipped: '未出荷', partial: '分納中', shipped: '出荷済み' };
 const $ = (id) => document.getElementById(id);
 const formatQuantity = new Intl.NumberFormat('ja-JP');
 const quantity = (number) => formatQuantity.format(number);
@@ -205,20 +206,34 @@ function updateSaveState() {
 
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
-  const results = [...orders.values()].filter((order) => [order.number, order.customer, order.product]
-    .some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query)));
+  const selectedStatus = $('shipment-filter').value;
+  const results = [];
+  for (const order of orders.values()) {
+    const shipped = totalShipped(order);
+    const status = shipped === 0 ? 'unshipped' : shipped >= order.quantity ? 'shipped' : 'partial';
+    if (selectedStatus && status !== selectedStatus) continue;
+    const searchable = [order.number, order.customer, order.product];
+    if (!searchable.some((value) => value.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query))) continue;
+    results.push({ order, status });
+  }
   $('case-count').textContent = results.length + ' / ' + orders.size + ' 件';
-  const rows = results.map((order) => {
+  const rows = results.map(({ order, status }) => {
     const row = tag('tr');
     const number = tag('td');
     number.append(button(order.number, () => openOrder(order), 'text-button'));
-    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due), tag('td', quantity(order.quantity), 'number'));
+    row.append(number, tag('td', order.customer), tag('td', order.product), tag('td', order.due),
+      tag('td', quantity(order.quantity), 'number'), tag('td', SHIPMENT_STATUS_LABELS[status]));
     return row;
   });
   $('order-rows').replaceChildren(...rows);
   $('orders-table').hidden = !rows.length;
   $('empty-list').hidden = Boolean(rows.length);
-  $('empty-list').textContent = query ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+  $('empty-list').textContent = query || selectedStatus ? '条件に一致する案件はありません。' : '受注台帳を取り込むか、新規案件を登録してください。';
+}
+
+function resetCaseFilters() {
+  $('search').value = '';
+  $('shipment-filter').value = '';
 }
 
 function goToList() {
@@ -480,6 +495,7 @@ for (const close of document.querySelectorAll('.close-dialog')) {
   });
 }
 $('search').addEventListener('input', renderList);
+$('shipment-filter').addEventListener('change', renderList);
 $('new-order').addEventListener('click', () => openOrder(null));
 $('order-form').addEventListener('input', () => { updateSaveState(); updateSpecReference(); });
 $('order-form').addEventListener('submit', (event) => { event.preventDefault(); commitOrder(); });
@@ -517,7 +533,7 @@ $('data-file').addEventListener('change', async ({ target }) => {
     for (const [number, order] of restored) orders.set(number, order);
     changed = false;
     dataName = file.name;
-    $('search').value = '';
+    resetCaseFilters();
     goToList();
     notice(orders.size + ' 件の案件データを開きました。');
   } catch (error) {
@@ -617,7 +633,7 @@ $('apply-import').addEventListener('click', () => {
   for (const record of newOrders) orders.set(record.number, record);
   changed ||= Boolean(newOrders.length);
   $('import-dialog').close();
-  $('search').value = '';
+  resetCaseFilters();
   renderList();
   updateSaveState();
   notice(newOrders.length + ' 件の案件を追加しました。');
